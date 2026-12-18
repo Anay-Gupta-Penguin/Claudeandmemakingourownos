@@ -3,7 +3,7 @@
 A desktop operating system that runs in your web browser. Made by Anay and Claude.
 
 **Open it:** once GitHub Pages is turned on, Astra lives at
-`https://anay-gupta-penguin.github.io/claudeandmemakingourownos/`
+`https://anay-gupta-penguin.github.io/Claudeandmemakingourownos/`
 
 ## What's inside
 
