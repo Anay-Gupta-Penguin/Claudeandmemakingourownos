@@ -22,7 +22,16 @@
       box.appendChild(t);
     }
     window.addEventListener('error', function (e) {
-      show('Astra couldn\'t start: ' + (e.message || 'a file failed to load') + (e.filename ? ' (' + e.filename.split('/').slice(-2).join('/') + ')' : ''));
+      var t = e.target;
+      // a script or stylesheet of Astra's own failed to load
+      if (t && t !== window && (t.src || t.href)) {
+        var u = t.src || t.href;
+        if (u.indexOf(location.origin) === 0) show('Astra couldn\'t load ' + u.split('/').slice(-2).join('/') + '. Check your internet connection and reload.');
+        return;
+      }
+      if (!e.message || e.message === 'Script error.') return;
+      if (e.filename && e.filename.indexOf(location.origin) !== 0) return;
+      show('Astra couldn\'t start: ' + e.message + (e.filename ? ' (' + e.filename.split('/').slice(-2).join('/') + ')' : ''));
     }, true);
     setTimeout(function () {
       show('Astra is taking too long to start. Check your internet connection and reload. If it keeps happening, this browser may be too old: update Chrome (or "Android System WebView" in the Play Store).');

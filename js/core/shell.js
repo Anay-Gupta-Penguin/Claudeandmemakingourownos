@@ -80,8 +80,23 @@ export function showFatal(e) {
     el('button', { text: 'Reload', onclick: () => location.reload(), style: { border: '0', borderRadius: '6px', padding: '6px 12px', background: '#fff', color: '#2a0f14', fontWeight: '600' } }),
     el('button', { text: 'Hide', onclick: () => bar.remove(), style: { border: '0', borderRadius: '6px', padding: '6px 12px', background: 'rgba(255,255,255,0.15)', color: '#fff' } }));
 }
-window.addEventListener('error', (e) => { if (e.error || e.message) showFatal(e.error || e.message); });
-window.addEventListener('unhandledrejection', (e) => showFatal(e.reason));
+// Only report problems in Astra's own code. Errors from websites, embedded players or
+// the app around Astra arrive as a bare "Script error." and aren't Astra's to report.
+function isOurs(stackOrFile) {
+  return typeof stackOrFile === 'string' && stackOrFile.includes(location.origin + location.pathname.replace(/[^/]*$/, ''));
+}
+window.addEventListener('error', (e) => {
+  if (!e || e.message === 'Script error.' || !isOurs(e.filename || (e.error && e.error.stack))) {
+    console.warn('Ignored outside error:', e && e.message);
+    return;
+  }
+  showFatal(e.error || e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  if (!(r instanceof Error) || !isOurs(r.stack)) { console.warn('Ignored outside error:', r); return; }
+  showFatal(r);
+});
 
 /* =========================================================== lock screen */
 let clockTimer = null;
