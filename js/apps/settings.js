@@ -1,6 +1,6 @@
 // Astra — Settings
 
-import { el, formatBytes } from '../core/util.js';
+import { el, formatBytes, store } from '../core/util.js';
 import { icon, appIcon, astraMark } from '../core/icons.js';
 import { WALLPAPERS } from '../core/wallpapers.js';
 import { AVATAR_COLORS, changePassword, updateUser, deleteUser, verifyPassword } from '../core/auth.js';
@@ -160,7 +160,7 @@ export default {
             if (!(await verifyPassword(u.username, pw))) { sys.dialogs.alert({ title: 'Wrong password', message: 'Your account was not deleted.' }); return; }
             for (const w of [...sys.wm.windows]) await w.close(true);
             await deleteUser(u.username);
-            localStorage.removeItem('astra-last-user');
+            store.remove('astra-last-user');
             location.reload();
           } }))));
     }

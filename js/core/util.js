@@ -195,3 +195,23 @@ export function fmtNum(v) {
   if (abs !== 0 && (abs >= 1e15 || abs < 1e-9)) return v.toExponential(6).replace(/\.?0+e/, 'e');
   return parseFloat(v.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 10 });
 }
+
+/* ---------------- settings storage that never crashes ----------------
+   Some app web views turn browser storage off. Then we keep values in memory. */
+const memStore = new Map();
+function realStorage() {
+  try {
+    const ls = window.localStorage;
+    if (!ls) return null;
+    ls.setItem('__astra_test', '1');
+    ls.removeItem('__astra_test');
+    return ls;
+  } catch (e) { return null; }
+}
+const ls = realStorage();
+export const store = {
+  available: !!ls,
+  get(k) { try { return ls ? ls.getItem(k) : (memStore.has(k) ? memStore.get(k) : null); } catch (e) { return memStore.get(k) ?? null; } },
+  set(k, v) { try { if (ls) ls.setItem(k, String(v)); else memStore.set(k, String(v)); } catch (e) { memStore.set(k, String(v)); } },
+  remove(k) { try { if (ls) ls.removeItem(k); } catch (e) { /* ignore */ } memStore.delete(k); },
+};

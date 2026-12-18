@@ -1,6 +1,6 @@
 // Astra — Files: browse, organise, upload and download your files
 
-import { el, formatBytes, formatDate } from '../core/util.js';
+import { el, formatBytes, formatDate, store } from '../core/util.js';
 import { icon } from '../core/icons.js';
 
 let clipboard = null; // { ids: [], cut: bool }
@@ -17,7 +17,7 @@ export default {
     let cwd = args.folder && fs.get(args.folder) ? args.folder : fs.special('Documents');
     const back = [];
     const fwd = [];
-    let view = localStorage.getItem('astra-files-view') || 'grid';
+    let view = store.get('astra-files-view') || 'grid';
     let sel = new Set();
     let filter = '';
 
@@ -55,7 +55,7 @@ export default {
     }
     win.handleArgs = (a) => { if (a.folder) go(a.folder); };
 
-    function setView(v) { view = v; localStorage.setItem('astra-files-view', v); render(); }
+    function setView(v) { view = v; store.set('astra-files-view', v); render(); }
 
     /* ---------- sidebar ---------- */
     function renderSidebar() {

@@ -6,14 +6,35 @@
 <meta name="theme-color" content="#141826">
 <title>Astra</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 L38 26 L60 32 L38 38 L32 60 L26 38 L4 32 L26 26 Z' fill='%2319B3A6'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="css/astra.css">
+<!-- Fonts load in the background, so a slow or blocked network never freezes Astra -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+<script>
+  // If anything goes wrong before Astra's own code takes over, show it instead of a frozen screen.
+  (function () {
+    function show(text) {
+      var box = document.getElementById('prestart');
+      if (!box) return;
+      box.innerHTML = '';
+      var t = document.createElement('div');
+      t.style.cssText = 'max-width:560px;padding:0 24px;text-align:center;line-height:1.5';
+      t.textContent = text;
+      box.appendChild(t);
+    }
+    window.addEventListener('error', function (e) {
+      show('Astra couldn\'t start: ' + (e.message || 'a file failed to load') + (e.filename ? ' (' + e.filename.split('/').slice(-2).join('/') + ')' : ''));
+    }, true);
+    setTimeout(function () {
+      show('Astra is taking too long to start. Check your internet connection and reload. If it keeps happening, this browser may be too old: update Chrome (or "Android System WebView" in the Play Store).');
+    }, 12000);
+  })();
+</script>
 </head>
 <body>
+<div id="prestart" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#a7aec0;font:15px system-ui,sans-serif;background:#0b0e1a">Starting Astra…</div>
 <div id="astra"></div>
 <noscript>Astra needs JavaScript turned on.</noscript>
+<script nomodule>document.getElementById('prestart').textContent = 'This browser is too old for Astra. Update Chrome, or "Android System WebView" in the Play Store.';</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

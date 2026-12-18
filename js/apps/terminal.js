@@ -1,6 +1,6 @@
 // Astra — Terminal: a command line for your files and apps
 
-import { el, formatBytes, evalMath, fmtNum } from '../core/util.js';
+import { el, formatBytes, evalMath, fmtNum, store } from '../core/util.js';
 
 function tokenize(line) {
   const out = [];
@@ -33,7 +33,7 @@ export default {
     const fs = sys.fs;
     const win = sys.wm.open({ app: 'terminal', title: 'Terminal', width: 720, height: 440, minWidth: 360 });
     let cwd = args.cwd && fs.get(args.cwd) ? args.cwd : fs.rootId;
-    const history = JSON.parse(localStorage.getItem('astra-term-history-' + sys.user.username) || '[]');
+    const history = JSON.parse(store.get('astra-term-history-' + sys.user.username) || '[]');
     let hIndex = history.length;
 
     const screen = el('div.term', { role: 'log', 'aria-live': 'polite' });
@@ -320,7 +320,7 @@ export default {
       if (!trimmed) return;
       if (history[history.length - 1] !== trimmed) history.push(trimmed);
       while (history.length > 300) history.shift();
-      localStorage.setItem('astra-term-history-' + user, JSON.stringify(history));
+      store.set('astra-term-history-' + user, JSON.stringify(history));
       hIndex = history.length;
       let tokens;
       try { tokens = tokenize(trimmed); } catch (e) { print('astra-sh: ' + e.message, 'err'); return; }

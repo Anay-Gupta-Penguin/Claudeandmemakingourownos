@@ -1,6 +1,6 @@
 // Astra — Text Editor: write and edit text files
 
-import { el } from '../core/util.js';
+import { el, store } from '../core/util.js';
 import { icon } from '../core/icons.js';
 
 export default {
@@ -13,8 +13,8 @@ export default {
     const fs = sys.fs;
     let fileId = null;
     let dirty = false;
-    let mono = localStorage.getItem('astra-editor-mono') === '1';
-    let wrap = localStorage.getItem('astra-editor-wrap') !== '0';
+    let mono = store.get('astra-editor-mono') === '1';
+    let wrap = store.get('astra-editor-wrap') !== '0';
 
     const win = sys.wm.open({
       app: 'editor', title: 'Untitled', width: 720, height: 500, minWidth: 360,
@@ -35,8 +35,8 @@ export default {
       el('div.grow'),
       findInput,
       el('div.seg', null,
-        el('button', { text: 'Code font', onclick: () => { mono = !mono; localStorage.setItem('astra-editor-mono', mono ? '1' : '0'); applyLook(); } }),
-        el('button', { text: 'Wrap', onclick: () => { wrap = !wrap; localStorage.setItem('astra-editor-wrap', wrap ? '1' : '0'); applyLook(); } })));
+        el('button', { text: 'Code font', onclick: () => { mono = !mono; store.set('astra-editor-mono', mono ? '1' : '0'); applyLook(); } }),
+        el('button', { text: 'Wrap', onclick: () => { wrap = !wrap; store.set('astra-editor-wrap', wrap ? '1' : '0'); applyLook(); } })));
     const bMono = tb.querySelector('.seg button:first-child');
     const bWrap = tb.querySelector('.seg button:last-child');
     win.body.append(tb, ta, status);

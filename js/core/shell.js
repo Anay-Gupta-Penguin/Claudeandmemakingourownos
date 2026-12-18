@@ -1,8 +1,8 @@
 // Astra — the system shell: start-up, lock screen, desktop, menu bar, dock, launcher and search
 
-import { el, svgEl, evalMath, fmtNum, mimeFromName, kindOf } from './util.js';
+import { el, svgEl, evalMath, fmtNum, mimeFromName, kindOf, store } from './util.js';
 import { icon, appIcon, astraMark } from './icons.js';
-import { openDb, askPersistentStorage } from './db.js';
+import { openDb, askPersistentStorage, storageMode } from './db.js';
 import { listUsers, createUser, verifyPassword, loadPrefs, savePrefs, cleanUsername, checkUsername } from './auth.js';
 import { VFS } from './vfs.js';
 import { WindowManager } from './wm.js';
@@ -43,22 +43,45 @@ window.astra = sys; // handy for exploring in the developer console
 
 /* =========================================================== boot */
 export async function boot() {
+  const pre = document.getElementById('prestart');
+  if (pre) pre.remove();
   const splash = el('div.boot', { html: astraMark });
   root.append(splash);
+  await openDb();
+  askPersistentStorage();
   try {
-    await openDb();
+    await showLock();
   } catch (e) {
     splash.remove();
-    root.append(el('div.poweroff', null,
-      el('div', { html: icon('storage') }),
-      el('div', { text: 'Astra can\'t save files in this browser.' }),
-      el('div.small', { text: e.message })));
+    showFatal(e);
     return;
   }
-  askPersistentStorage();
   setTimeout(() => { splash.classList.add('done'); setTimeout(() => splash.remove(), 600); }, 450);
-  showLock();
 }
+
+/** A clear message instead of a frozen screen if something breaks */
+export function showFatal(e) {
+  console.error(e);
+  const msg = (e && (e.stack || e.message)) || String(e);
+  let bar = document.getElementById('astra-error');
+  if (!bar) {
+    bar = el('div#astra-error', { role: 'alert', style: {
+      position: 'fixed', left: '12px', right: '12px', bottom: '12px', zIndex: '99999', padding: '12px 14px', borderRadius: '10px',
+      background: '#2a0f14', color: '#ffd7d7', font: '13px/1.45 system-ui, sans-serif', boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
+      display: 'flex', gap: '12px', alignItems: 'flex-start', userSelect: 'text', webkitUserSelect: 'text' } });
+    document.body.append(bar);
+  }
+  bar.innerHTML = '';
+  bar.append(
+    el('div', { style: { flex: '1', minWidth: '0' } },
+      el('b', { text: 'Astra hit a problem. ', style: { color: '#fff' } }),
+      el('span', { text: 'Send this message to Claude so it can be fixed:' }),
+      el('pre', { text: msg.slice(0, 600), style: { margin: '6px 0 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word', font: '12px/1.4 monospace', maxHeight: '120px', overflow: 'auto' } })),
+    el('button', { text: 'Reload', onclick: () => location.reload(), style: { border: '0', borderRadius: '6px', padding: '6px 12px', background: '#fff', color: '#2a0f14', fontWeight: '600' } }),
+    el('button', { text: 'Hide', onclick: () => bar.remove(), style: { border: '0', borderRadius: '6px', padding: '6px 12px', background: 'rgba(255,255,255,0.15)', color: '#fff' } }));
+}
+window.addEventListener('error', (e) => { if (e.error || e.message) showFatal(e.error || e.message); });
+window.addEventListener('unhandledrejection', (e) => showFatal(e.reason));
 
 /* =========================================================== lock screen */
 let clockTimer = null;
@@ -102,7 +125,7 @@ async function showLock(message) {
   clearInterval(clockTimer);
   clockTimer = setInterval(tick, 1000);
 
-  const lastUser = localStorage.getItem('astra-last-user');
+  const lastUser = store.get('astra-last-user');
 
   function showUsers() {
     lockEl.classList.remove('blurred');
@@ -134,7 +157,7 @@ async function showLock(message) {
         pw.select();
         return;
       }
-      localStorage.setItem('astra-last-user', u.username);
+      store.set('astra-last-user', u.username);
       startSession(ok);
     };
     go.addEventListener('click', submit);
@@ -168,7 +191,7 @@ async function showLock(message) {
       create.disabled = true;
       try {
         const u = await createUser({ username: uname.value, displayName: name.value, password: pw.value });
-        localStorage.setItem('astra-last-user', u.username);
+        store.set('astra-last-user', u.username);
         startSession(u, true);
       } catch (e) {
         err.textContent = e.message;
@@ -207,6 +230,7 @@ async function startSession(user, isNew) {
   applyAppearance();
   for (const app of APPS) if (app.reminders) app.reminders(sys);
   if (isNew) setTimeout(() => notify('Welcome to Astra, ' + user.displayName.split(' ')[0], 'Press Ctrl + Space to search, or open an app from the dock.', 'about'), 600);
+  if (storageMode() === 'memory') setTimeout(() => notify('Saving is off here', 'This app or browser has storage turned off, so files disappear when Astra closes. Open Astra in Chrome to keep them.', 'files'), 1400);
 }
 
 function buildDesktop() {

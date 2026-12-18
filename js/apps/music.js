@@ -1,6 +1,6 @@
 // Astra — Music: play the songs in your files
 
-import { el } from '../core/util.js';
+import { el, store } from '../core/util.js';
 import { icon } from '../core/icons.js';
 
 const fmt = (s) => (!Number.isFinite(s) ? '0:00' : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'));
@@ -23,7 +23,7 @@ export default {
     const tCur = el('span', { text: '0:00' });
     const tDur = el('span', { text: '0:00' });
     const play = el('button.icon-btn.play', { 'aria-label': 'Play', html: icon('play'), onclick: togglePlay });
-    const vol = el('input', { type: 'range', min: '0', max: '100', value: localStorage.getItem('astra-music-vol') || '80', 'aria-label': 'Volume' });
+    const vol = el('input', { type: 'range', min: '0', max: '100', value: store.get('astra-music-vol') || '80', 'aria-label': 'Volume' });
     const list = el('div.list');
     const upload = el('input', { type: 'file', accept: 'audio/*', multiple: true, style: { display: 'none' }, onchange: () => { sys.importFiles(upload.files, fs.special('Music')); upload.value = ''; } });
 
@@ -85,7 +85,7 @@ export default {
     }
 
     audio.volume = +vol.value / 100;
-    vol.addEventListener('input', () => { audio.volume = +vol.value / 100; localStorage.setItem('astra-music-vol', vol.value); });
+    vol.addEventListener('input', () => { audio.volume = +vol.value / 100; store.set('astra-music-vol', vol.value); });
     audio.addEventListener('play', () => { play.innerHTML = icon('pause'); play.setAttribute('aria-label', 'Pause'); renderList(); });
     audio.addEventListener('pause', () => { play.innerHTML = icon('play'); play.setAttribute('aria-label', 'Play'); renderList(); });
     audio.addEventListener('timeupdate', () => {

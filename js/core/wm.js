@@ -121,7 +121,7 @@ class Win {
     this.apply();
   }
 
-  on(evt, fn) { (this.listeners[evt] ||= []).push(fn); }
+  on(evt, fn) { if (!this.listeners[evt]) this.listeners[evt] = []; this.listeners[evt].push(fn); }
   emit(evt, ...a) { for (const fn of this.listeners[evt] || []) fn(...a); }
 
   setTitle(t) { this.titleEl.textContent = t; this.el.setAttribute('aria-label', t); this.wm.onChange(); }
