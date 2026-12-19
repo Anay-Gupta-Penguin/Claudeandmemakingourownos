@@ -11,7 +11,9 @@
 #    sudo bash astra-setup.sh rename OLD NEW   change someone's sign-in name
 #    sudo bash astra-setup.sh remove NAME      turn off someone's desktop
 #    sudo bash astra-setup.sh invite           set or turn off the invite code
-#    sudo bash astra-setup.sh youtube on|off   send only YouTube through Cloudflare WARP
+#    sudo bash astra-setup.sh warp browsers    send every web browser through Cloudflare WARP
+#    sudo bash astra-setup.sh warp youtube     send only YouTube through WARP
+#    sudo bash astra-setup.sh warp off         turn WARP off and remove it
 #    sudo bash astra-setup.sh list             show everyone
 #
 #  Caddy sends desktop.<your domain> to the sign-in portal on 127.0.0.1:8440.
@@ -454,23 +456,32 @@ set_invite() {
   if [ -n "$code" ]; then say "Account creation is ON (invite code set)"; else say "Account creation is OFF"; fi
 }
 
-# ---------- YouTube through Cloudflare WARP (only YouTube; nothing else) ----------
+# ---------- Cloudflare WARP for the desktops' browsers ----------
+# Modes:  youtube  = only YouTube goes through WARP
+#         browsers = everything in every web browser goes through WARP
+#         off      = nothing goes through WARP (WARP is removed)
+# The server itself (Caddy, SSH, your apps, DuckDNS, the Terminal) never uses WARP.
 WARP_PORT=40000
 FF_POLICY_DIR=/etc/firefox/policies
 PAC_FILE="$STATE_DIR/youtube.pac"
+GNOME_PROXY_OVERRIDE=/usr/share/glib-2.0/schemas/91_astra-proxy.gschema.override
+CHROMIUM_POLICY_DIRS="/etc/chromium/policies/managed /etc/chromium-browser/policies/managed /etc/opt/chrome/policies/managed /etc/brave/policies/managed /etc/opt/edge/policies/managed /etc/vivaldi/policies/managed"
 
-firefox_proxy_policy() {   # on | off
+firefox_proxy_policy() {   # pac | socks | off
   mkdir -p "$FF_POLICY_DIR"
-  python3 - "$1" "$FF_POLICY_DIR/policies.json" "$PAC_FILE" <<'PY'
+  python3 - "$1" "$FF_POLICY_DIR/policies.json" "$PAC_FILE" "$WARP_PORT" <<'PY'
 import json, sys, os
-mode, path, pac = sys.argv[1:]
+mode, path, pac, port = sys.argv[1:]
 try:
     data = json.load(open(path))
 except (FileNotFoundError, json.JSONDecodeError):
     data = {}
 pol = data.setdefault("policies", {})
-if mode == "on":
+if mode == "pac":
     pol["Proxy"] = {"Mode": "autoConfig", "AutoConfigURL": "file://" + pac, "Locked": False}
+elif mode == "socks":
+    pol["Proxy"] = {"Mode": "manual", "SOCKSProxy": "127.0.0.1:" + port, "SOCKSVersion": 5,
+                    "UseProxyForDNS": True, "Passthrough": "localhost, 127.0.0.1, ::1", "Locked": True}
 else:
     pol.pop("Proxy", None)
 if pol:
@@ -480,7 +491,45 @@ elif os.path.exists(path):
 PY
 }
 
-youtube_on() {
+# Chrome, Chromium, Brave, Edge, Vivaldi (installed now or later) read these files
+chromium_proxy_policy() {   # socks | off
+  local d
+  for d in $CHROMIUM_POLICY_DIRS; do
+    if [ "$1" = socks ]; then
+      mkdir -p "$d"
+      cat > "$d/astra-warp.json" <<EOF
+{
+  "ProxyMode": "fixed_servers",
+  "ProxyServer": "socks5://127.0.0.1:${WARP_PORT}",
+  "ProxyBypassList": "localhost;127.0.0.1;[::1]"
+}
+EOF
+      chmod 644 "$d/astra-warp.json"
+    else
+      rm -f "$d/astra-warp.json"
+    fi
+  done
+}
+
+# Ubuntu's own proxy setting: browsers from App Center (snaps) and Flathub follow it
+gnome_proxy_default() {   # socks | off
+  if [ "$1" = socks ]; then
+    cat > "$GNOME_PROXY_OVERRIDE" <<EOF
+[org.gnome.system.proxy]
+mode='manual'
+ignore-hosts=['localhost', '127.0.0.0/8', '::1']
+
+[org.gnome.system.proxy.socks]
+host='127.0.0.1'
+port=${WARP_PORT}
+EOF
+  else
+    rm -f "$GNOME_PROXY_OVERRIDE"
+  fi
+  glib-compile-schemas /usr/share/glib-2.0/schemas/
+}
+
+warp_connect() {
   say "Installing Cloudflare WARP"
   if ! dpkg -s cloudflare-warp >/dev/null 2>&1; then
     curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
@@ -509,7 +558,10 @@ youtube_on() {
     sleep 2
   done
   [ "$ok" = yes ] || die "WARP didn't connect. Run:  warp-cli --accept-tos status   and send Claude the result."
+}
 
+warp_youtube() {
+  warp_connect
   cat > "$PAC_FILE" <<EOF
 // Astra: send only YouTube through Cloudflare WARP; everything else goes direct.
 function FindProxyForURL(url, host) {
@@ -524,22 +576,37 @@ function FindProxyForURL(url, host) {
 }
 EOF
   chmod 644 "$PAC_FILE"
-  firefox_proxy_policy on
-  say "YouTube now goes through Cloudflare WARP"
-  echo "Close Firefox completely on the desktop and open it again, then try YouTube."
-  echo "To undo everything:  sudo bash $APP_DIR/astra-desktop-setup.sh youtube off"
+  firefox_proxy_policy pac
+  chromium_proxy_policy off
+  gnome_proxy_default off
+  say "Only YouTube goes through Cloudflare WARP (in Firefox)"
+  echo "Close Firefox completely on the desktop and open it again."
 }
 
-youtube_off() {
+warp_browsers() {
+  warp_connect
+  rm -f "$PAC_FILE"
+  firefox_proxy_policy socks
+  chromium_proxy_policy socks
+  gnome_proxy_default socks
+  say "Every web browser on the desktops now goes through Cloudflare WARP"
+  echo "That includes browsers installed later (from App Center or anywhere else)."
+  echo "Close any open browsers on the desktops and open them again."
+  echo "The server itself, its Terminal, Caddy, SSH and your apps are NOT affected."
+}
+
+warp_off() {
   firefox_proxy_policy off
+  chromium_proxy_policy off
+  gnome_proxy_default off
   rm -f "$PAC_FILE"
   if command -v warp-cli >/dev/null 2>&1; then
     warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
   fi
   apt-get purge -y cloudflare-warp >/dev/null 2>&1 || true
   rm -f /etc/apt/sources.list.d/cloudflare-client.list /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
-  say "YouTube goes direct again, and WARP is removed"
-  echo "Close Firefox completely on the desktop and open it again."
+  say "WARP is off and removed. Browsers go direct again."
+  echo "Close any open browsers on the desktops and open them again."
 }
 
 print_caddy() {
@@ -640,17 +707,25 @@ case "$cmd" in
   invite)
     set_invite
     ;;
-  youtube)
+  warp)
     case "${2:-}" in
-      on)  youtube_on ;;
-      off) youtube_off ;;
-      *)   die "Usage: sudo bash $0 youtube on   (or: youtube off)" ;;
+      youtube)  warp_youtube ;;
+      browsers) warp_browsers ;;
+      off)      warp_off ;;
+      *)        die "Usage: sudo bash $0 warp browsers   (or: warp youtube, warp off)" ;;
+    esac
+    ;;
+  youtube)   # older names, still work
+    case "${2:-}" in
+      on)  warp_youtube ;;
+      off) warp_off ;;
+      *)   die "Usage: sudo bash $0 warp browsers   (or: warp youtube, warp off)" ;;
     esac
     ;;
   list)
     list_desktops
     ;;
   *)
-    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, rename OLD NEW, remove NAME, invite, youtube on|off, list"
+    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, rename OLD NEW, remove NAME, invite, warp browsers|youtube|off, list"
     ;;
 esac
