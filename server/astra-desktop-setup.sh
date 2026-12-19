@@ -102,6 +102,37 @@ next_free_slot() {
   done
 }
 
+# ---------- apps, codecs and the Ubuntu look ----------
+install_apps() {
+  say "Installing video codecs (helps YouTube and other video sites)"
+  apt-get install -y libavcodec-extra ffmpeg gstreamer1.0-libav gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly || warn "Some codecs didn't install."
+
+  say "Installing the Ubuntu look"
+  local pkg
+  for pkg in yaru-theme-gtk yaru-theme-icon fonts-ubuntu; do
+    apt-get install -y "$pkg" >/dev/null 2>&1 || warn "Skipped $pkg (not available)."
+  done
+
+  say "Installing apps (Blender and GIMP are big, so this takes a while)"
+  for pkg in vlc gimp inkscape blender audacity flatpak; do
+    echo "  - $pkg"
+    apt-get install -y "$pkg" >/dev/null 2>&1 || warn "Skipped $pkg (not available for ${ARCH})."
+  done
+
+  # Flatpak gives regular (non-snap) versions of apps Ubuntu only ships as snaps.
+  if command -v flatpak >/dev/null 2>&1; then
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+      || warn "Couldn't add Flathub."
+    local app
+    for app in org.chromium.Chromium md.obsidian.Obsidian org.onlyoffice.desktopeditors com.getpostman.Postman; do
+      echo "  - $app"
+      flatpak install --system -y --noninteractive flathub "$app" >/dev/null 2>&1 \
+        || warn "Skipped $app (no version for ${ARCH}, or Flathub was busy)."
+    done
+  fi
+}
+
 # ---------- one-time system install ----------
 install_system() {
   [ "${ID:-}" = "ubuntu" ] || warn "This script is made for Ubuntu; you're on ${PRETTY_NAME:-unknown}."
@@ -149,6 +180,8 @@ Pin-Priority: -1
 EOF
   apt-get update -y
   apt-get install -y --allow-downgrades firefox || warn "Firefox didn't install. Send Claude the lines above."
+
+  install_apps
 
   if ! dpkg -s kasmvncserver >/dev/null 2>&1; then
     say "Installing KasmVNC (shows the desktops in a browser)"
@@ -287,6 +320,9 @@ EOF
 unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
 export XDG_CURRENT_DESKTOP=XFCE
+export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_DATA_DIRS="$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
 exec dbus-launch --exit-with-session startxfce4
 EOF
   chmod 755 "$home/.vnc/xstartup"
@@ -326,9 +362,45 @@ if [ -f /usr/share/backgrounds/astra.png ]; then
   done
   xfdesktop --reload 2>/dev/null &
 fi
-xfconf-query -c xsettings -p /Net/ThemeName -s Greybird-dark 2>/dev/null || true
-xfconf-query -c xsettings -p /Net/IconThemeName -s elementary-Xfce-dark 2>/dev/null || true
-xfconf-query -c xfwm4 -p /general/theme -s Greybird-dark 2>/dev/null || true
+
+# Ubuntu look, applied once (later changes in Settings are kept)
+if [ ! -f "$HOME/.config/astra-look-v2" ]; then
+  if [ -d /usr/share/themes/Yaru-dark ]; then
+    xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Yaru-dark
+  else
+    xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Greybird-dark
+  fi
+  if [ -d /usr/share/icons/Yaru ]; then
+    xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s Yaru
+  else
+    xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s elementary-Xfce-dark
+  fi
+  xfconf-query -c xfwm4 -p /general/theme -n -t string -s Greybird-dark
+  if fc-list | grep -qi "Ubuntu"; then
+    xfconf-query -c xsettings -p /Gtk/FontName -n -t string -s "Ubuntu 10"
+    xfconf-query -c xfwm4 -p /general/title_font -n -t string -s "Ubuntu Bold 10"
+  fi
+  xfconf-query -c xfce4-desktop -p /desktop-icons/file-icons/show-filesystem -n -t bool -s false
+  xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size -n -t uint -s 56
+
+  # App icons on the desktop, like the Kasm demo
+  desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+  mkdir -p "$desk"
+  for app in firefox org.chromium.Chromium org.onlyoffice.desktopeditors libreoffice-writer \
+             md.obsidian.Obsidian vlc gimp org.inkscape.Inkscape inkscape blender audacity \
+             com.getpostman.Postman xfce4-terminal thunar org.gnome.Calculator; do
+    for dir in /var/lib/flatpak/exports/share/applications /usr/share/applications; do
+      if [ -f "$dir/$app.desktop" ] && [ ! -e "$desk/$app.desktop" ]; then
+        cp "$dir/$app.desktop" "$desk/$app.desktop"
+        chmod +x "$desk/$app.desktop"
+        gio set -t string "$desk/$app.desktop" metadata::xfce-exe-checksum \
+          "$(sha256sum "$desk/$app.desktop" | cut -d' ' -f1)" 2>/dev/null
+        break
+      fi
+    done
+  done
+  touch "$HOME/.config/astra-look-v2"
+fi
 EOF
   chmod 755 "$home/.local/bin/astra-look"
   cat > "$home/.config/autostart/astra-look.desktop" <<EOF
@@ -423,6 +495,12 @@ case "$cmd" in
     install_system
     [ -f "$STATE_DIR/owner" ] || echo "$me" > "$STATE_DIR/owner"
     setup_desktop "$me" no
+    shopt -s nullglob
+    for f in "$STATE_DIR"/*.env; do
+      other="$(basename "$f" .env)"
+      [ "$other" = "$me" ] || setup_desktop "$other" no
+    done
+    shopt -u nullglob
     [ -f "$STATE_DIR/invite.json" ] || set_invite
     print_caddy
     echo
