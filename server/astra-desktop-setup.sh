@@ -409,6 +409,13 @@ EOF
 
   # leftovers from the XFCE version
   rm -f "$home/.config/autostart/astra-look.desktop" "$home/.local/bin/astra-look" "$home/.config/xfce4/helpers.rc"
+  rm -f "$home/.config/astra-look-v2"
+  local old
+  for old in firefox org.chromium.Chromium org.onlyoffice.desktopeditors libreoffice-writer \
+             md.obsidian.Obsidian vlc gimp org.inkscape.Inkscape inkscape blender audacity \
+             com.getpostman.Postman xfce4-terminal thunar org.gnome.Calculator; do
+    rm -f "$home/Desktop/$old.desktop"
+  done
   sudo -u "$user" -H xdg-user-dirs-update >/dev/null 2>&1 || true
   # Astra's sign-in screen is the lock screen, so skip GNOME's "Screen Lock disabled" notice
   sudo -u "$user" -H mkdir -p "$home/.local/share/gnome-shell"
