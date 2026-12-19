@@ -387,6 +387,9 @@ export GNOME_SHELL_SESSION_MODE=ubuntu
 export XDG_CONFIG_DIRS=/etc/xdg/xdg-ubuntu:/etc/xdg
 export XDG_DATA_DIRS=/usr/share/ubuntu:/usr/local/share:/usr/share:/var/lib/snapd/desktop
 case ":$PATH:" in *:/snap/bin:*) ;; *) export PATH="$PATH:/snap/bin" ;; esac
+# Snap apps (App Center, snap Firefox...) can only open the screen if they're told
+# where its key is; KasmVNC keeps it here but doesn't say so.
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
 
 [ -n "$XDG_RUNTIME_DIR" ] || export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
