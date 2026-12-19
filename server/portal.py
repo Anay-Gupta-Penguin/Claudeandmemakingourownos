@@ -74,6 +74,20 @@ def check_secret(secret, stored):
     return hmac.compare_digest(hash_secret(secret, salt).split("$")[2], digest)
 
 
+def find_user(users, name):
+    """Sign-in name for a sign-in name or a Linux account name."""
+    if name in users:
+        return name
+    for key, u in users.items():
+        if u.get("account") == name:
+            return key
+    return None
+
+
+def account_of(users, key):
+    return users.get(key, {}).get("account", key)
+
+
 def desktop_port(name):
     env = STATE / f"{name}.env"
     try:
@@ -99,20 +113,69 @@ def cli():
     if cmd == "serve":
         serve()
     elif cmd == "set-pin":
-        name, display = sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else sys.argv[2]
+        # set-pin ACCOUNT [DISPLAY_NAME]   (an empty or missing name keeps the current one)
+        account = sys.argv[2]
+        display = sys.argv[3] if len(sys.argv) > 3 else ""
         pin = os.environ.get("ASTRA_PIN", "")
-        if not NAME_RE.match(name) or len(pin) < 4:
+        if not NAME_RE.match(account) or len(pin) < 4:
             sys.exit("set-pin: bad name or PIN shorter than 4 characters")
         users = load_users()
-        u = users.get(name, {"color": COLORS[len(users) % len(COLORS)], "created": int(time.time())})
-        u["display"] = display[:40]
+        key = find_user(users, account) or account
+        u = users.get(key, {"color": COLORS[len(users) % len(COLORS)], "created": int(time.time())})
+        u["display"] = (display or u.get("display") or key)[:40]
         u["pin"] = hash_secret(pin)
-        users[name] = u
+        if key != account:
+            u["account"] = account
+        users[key] = u
+        _save(USERS_FILE, users)
+    elif cmd == "has":
+        sys.exit(0 if find_user(load_users(), sys.argv[2]) else 1)
+    elif cmd == "account-of":
+        users = load_users()
+        key = find_user(users, sys.argv[2])
+        if not key:
+            sys.exit(1)
+        print(account_of(users, key))
+    elif cmd == "info":
+        users = load_users()
+        for key, u in users.items():
+            print(f"{key}\t{account_of(users, key)}\t{u.get('display', key)}")
+    elif cmd == "rename":
+        # rename OLD NEW [DISPLAY_NAME]: changes the sign-in name only
+        old, new = sys.argv[2], sys.argv[3].strip().lower()
+        display = sys.argv[4] if len(sys.argv) > 4 else ""
+        users = load_users()
+        key = find_user(users, old)
+        if not key:
+            sys.exit(f"'{old}' isn't on the sign-in screen.")
+        if not NAME_RE.match(new):
+            sys.exit("New names use 2-31 lowercase letters, numbers, - or _, starting with a letter.")
+        other = find_user(users, new)
+        if other and other != key:
+            sys.exit(f"'{new}' is already taken.")
+        try:
+            import pwd
+            pwd.getpwnam(new)
+            if new != account_of(users, key):
+                sys.exit(f"'{new}' is already taken by another account on this server.")
+        except KeyError:
+            pass
+        u = users.pop(key)
+        u["account"] = account_of({key: u}, key)
+        if u["account"] == new:
+            u.pop("account")
+        if display:
+            u["display"] = display[:40]
+        elif u.get("display") in (key, None):
+            u["display"] = new
+        users[new] = u
         _save(USERS_FILE, users)
     elif cmd == "remove":
         users = load_users()
-        users.pop(sys.argv[2], None)
-        _save(USERS_FILE, users)
+        key = find_user(users, sys.argv[2])
+        if key:
+            users.pop(key)
+            _save(USERS_FILE, users)
     elif cmd == "set-invite":
         code = os.environ.get("ASTRA_INVITE", "").strip()
         _save(INVITE_FILE, {"code": hash_secret(code)} if code else {})
@@ -167,6 +230,7 @@ def serve():
         if limited(name) or limited(ip):
             return web.json_response({"ok": False, "error": "Too many tries. Wait 5 minutes and try again."}, status=429)
         users = load_users()
+        name = find_user(users, name) or name
         u = users.get(name)
         if not u or not check_secret(pin, u.get("pin", "")):
             failed(name)
@@ -174,7 +238,7 @@ def serve():
             await asyncio.sleep(0.6)
             return web.json_response({"ok": False, "error": "That PIN or password isn't right."}, status=401)
         failures.pop(name, None)
-        if not desktop_port(name):
+        if not desktop_port(account_of(users, name)):
             return web.json_response({"ok": False, "error": "This account's desktop isn't set up. Ask the owner to run: astra-setup.sh password " + name}, status=500)
         resp = web.json_response({"ok": True, "user": name, "display": u.get("display", name), "color": u.get("color")})
         start_session(resp, name)
@@ -200,7 +264,7 @@ def serve():
             return web.json_response({"ok": False, "error": "Usernames use 2-31 lowercase letters, numbers, - or _, starting with a letter."}, status=400)
         if len(pin) < 4:
             return web.json_response({"ok": False, "error": "Use a PIN or password with at least 4 characters."}, status=400)
-        if name in load_users() or name in creating:
+        if find_user(load_users(), name) or name in creating:
             return web.json_response({"ok": False, "error": "That username is taken."}, status=409)
         try:
             import pwd
@@ -258,7 +322,8 @@ def serve():
             if request.path in ("/", "/index.html", "/vnc.html"):
                 raise web.HTTPFound("/astra/login")
             raise web.HTTPUnauthorized(text="Sign in at /astra/login")
-        port, auth = desktop_port(name), desktop_auth(name)
+        account = account_of(load_users(), name)
+        port, auth = desktop_port(account), desktop_auth(account)
         if not port or not auth:
             raise web.HTTPServiceUnavailable(text="This desktop isn't set up yet.")
         upstream = f"http://127.0.0.1:{port}{request.rel_url}"
@@ -270,10 +335,15 @@ def serve():
             ws_out = web.WebSocketResponse(protocols=protocols, max_msg_size=0, autoping=True)
             await ws_out.prepare(request)
             sess = await get_client()
-            ws_headers = {"Authorization": auth}
+            # KasmVNC refuses WebSockets without an Origin header.
+            origin = f"http://127.0.0.1:{port}"
+            ws_headers = {"Authorization": auth, "Sec-WebSocket-Origin": origin}
+            if request.headers.get("User-Agent"):
+                ws_headers["User-Agent"] = request.headers["User-Agent"]
             try:
                 async with sess.ws_connect(f"ws://127.0.0.1:{port}{request.rel_url}", headers=ws_headers,
-                                           protocols=protocols, max_msg_size=0, autoping=True) as ws_in:
+                                           protocols=protocols, max_msg_size=0, autoping=True,
+                                           compress=0, origin=origin) as ws_in:
                     async def pump(src, dst):
                         async for msg in src:
                             if msg.type == WSMsgType.BINARY:

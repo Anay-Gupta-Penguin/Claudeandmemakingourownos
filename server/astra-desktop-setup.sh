@@ -8,6 +8,7 @@
 #    sudo bash astra-setup.sh                  install / update everything
 #    sudo bash astra-setup.sh add NAME         give another person a desktop
 #    sudo bash astra-setup.sh password NAME    change someone's PIN or password
+#    sudo bash astra-setup.sh rename OLD NEW   change someone's sign-in name
 #    sudo bash astra-setup.sh remove NAME      turn off someone's desktop
 #    sudo bash astra-setup.sh invite           set or turn off the invite code
 #    sudo bash astra-setup.sh list             show everyone
@@ -252,7 +253,7 @@ setup_desktop() {
   fi
 
   # sign-in screen PIN (skip if they already have one and none was given)
-  if [ -n "${ASTRA_PIN:-}" ] || ! grep -q "\"$user\"" "$STATE_DIR/portal-users.json" 2>/dev/null; then
+  if [ -n "${ASTRA_PIN:-}" ] || ! portal has "$user"; then
     ask_display_name "$user"
     ask_pin "$user"
     ASTRA_PIN="$NEW_PIN" portal set-pin "$user" "$DISPLAY_NAME"
@@ -385,12 +386,14 @@ EOF
 list_desktops() {
   shopt -s nullglob
   local any=no f user state
-  printf '\n%-16s %-6s %s\n' "PERSON" "PORT" "DESKTOP"
+  local signin
+  printf '\n%-16s %-16s %-6s %s\n' "SIGN-IN NAME" "LINUX ACCOUNT" "PORT" "DESKTOP"
   for f in "$STATE_DIR"/*.env; do
     any=yes
     user="$(basename "$f" .env)"
+    signin="$(portal info | awk -F'\t' -v a="$user" '$2==a {print $1; exit}')"
     state="$(systemctl is-active "astra-desktop@${user}" 2>/dev/null || true)"
-    printf '%-16s %-6s %s\n' "$user" "$(port_of "$user")" "$state"
+    printf '%-16s %-16s %-6s %s\n' "${signin:-(none)}" "$user" "$(port_of "$user")" "$state"
   done
   [ "$any" = yes ] || echo "(nobody yet)"
   echo
@@ -400,7 +403,8 @@ list_desktops() {
 }
 
 remove_desktop() {
-  local user="$1"
+  local user
+  user="$(portal account-of "$1" 2>/dev/null || echo "$1")"
   [ -f "$STATE_DIR/$user.env" ] || die "$user doesn't have an Astra desktop."
   systemctl disable --now "astra-desktop@${user}" >/dev/null 2>&1 || true
   rm -f "$STATE_DIR/$user.env" "$STATE_DIR/secrets/$user"
@@ -422,7 +426,7 @@ case "$cmd" in
     [ -f "$STATE_DIR/invite.json" ] || set_invite
     print_caddy
     echo
-    echo "More commands:  sudo bash $APP_DIR/astra-desktop-setup.sh add NAME | password NAME | remove NAME | invite | list"
+    echo "More commands:  sudo bash $APP_DIR/astra-desktop-setup.sh add NAME | password NAME | rename OLD NEW | remove NAME | invite | list"
     ;;
   add)
     [ -n "${2:-}" ] || die "Usage: sudo bash $0 add NAME"
@@ -432,13 +436,22 @@ case "$cmd" in
     ;;
   password)
     [ -n "${2:-}" ] || die "Usage: sudo bash $0 password NAME"
-    [ -f "$STATE_DIR/$2.env" ] || die "$2 doesn't have an Astra desktop."
-    display="$(python3 -c "import json,sys;print(json.load(open('$STATE_DIR/portal-users.json')).get(sys.argv[1],{}).get('display',sys.argv[1]))" "$2" 2>/dev/null || echo "$2")"
+    acct="$(portal account-of "$2" 2>/dev/null || echo "$2")"
+    [ -f "$STATE_DIR/$acct.env" ] || die "$2 doesn't have an Astra desktop."
     ask_pin "$2"
-    ASTRA_PIN="$NEW_PIN" portal set-pin "$2" "$display"
-    if [ "$2" != "$(owner)" ]; then echo "$2:${NEW_PIN}" | chpasswd; fi
+    ASTRA_PIN="$NEW_PIN" portal set-pin "$acct"
+    if [ "$acct" != "$(owner)" ]; then echo "${acct}:${NEW_PIN}" | chpasswd; fi
     unset NEW_PIN
     say "PIN changed for $2"
+    ;;
+  rename)
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || die "Usage: sudo bash $0 rename OLD-NAME NEW-NAME"
+    portal has "$2" || die "'$2' isn't on the sign-in screen. See everyone with:  sudo bash $0 list"
+    newdisplay=""
+    if [ "$INTERACTIVE" = yes ]; then read -rp "Name shown on the sign-in screen (Enter to keep it): " newdisplay; fi
+    portal rename "$2" "$3" "$newdisplay" || exit 1
+    say "'$2' now signs in as '$3'"
+    echo "Their files, apps and desktop stay the same. Only the sign-in name changed."
     ;;
   remove)
     [ -n "${2:-}" ] || die "Usage: sudo bash $0 remove NAME"
@@ -451,6 +464,6 @@ case "$cmd" in
     list_desktops
     ;;
   *)
-    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, remove NAME, invite, list"
+    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, rename OLD NEW, remove NAME, invite, list"
     ;;
 esac
