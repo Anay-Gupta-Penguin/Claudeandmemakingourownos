@@ -11,6 +11,7 @@
 #    sudo bash astra-setup.sh rename OLD NEW   change someone's sign-in name
 #    sudo bash astra-setup.sh remove NAME      turn off someone's desktop
 #    sudo bash astra-setup.sh invite           set or turn off the invite code
+#    sudo bash astra-setup.sh youtube on|off   send only YouTube through Cloudflare WARP
 #    sudo bash astra-setup.sh list             show everyone
 #
 #  Caddy sends desktop.<your domain> to the sign-in portal on 127.0.0.1:8440.
@@ -453,6 +454,94 @@ set_invite() {
   if [ -n "$code" ]; then say "Account creation is ON (invite code set)"; else say "Account creation is OFF"; fi
 }
 
+# ---------- YouTube through Cloudflare WARP (only YouTube; nothing else) ----------
+WARP_PORT=40000
+FF_POLICY_DIR=/etc/firefox/policies
+PAC_FILE="$STATE_DIR/youtube.pac"
+
+firefox_proxy_policy() {   # on | off
+  mkdir -p "$FF_POLICY_DIR"
+  python3 - "$1" "$FF_POLICY_DIR/policies.json" "$PAC_FILE" <<'PY'
+import json, sys, os
+mode, path, pac = sys.argv[1:]
+try:
+    data = json.load(open(path))
+except (FileNotFoundError, json.JSONDecodeError):
+    data = {}
+pol = data.setdefault("policies", {})
+if mode == "on":
+    pol["Proxy"] = {"Mode": "autoConfig", "AutoConfigURL": "file://" + pac, "Locked": False}
+else:
+    pol.pop("Proxy", None)
+if pol:
+    json.dump(data, open(path, "w"), indent=2)
+elif os.path.exists(path):
+    os.remove(path)
+PY
+}
+
+youtube_on() {
+  say "Installing Cloudflare WARP"
+  if ! dpkg -s cloudflare-warp >/dev/null 2>&1; then
+    curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg \
+      | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg \
+      || die "Couldn't download Cloudflare's key."
+    echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ ${CODENAME} main" \
+      > /etc/apt/sources.list.d/cloudflare-client.list
+    apt-get update -y
+    apt-get install -y cloudflare-warp || die "WARP didn't install. Send Claude the lines above."
+  fi
+  # no WARP icon popping up on everyone's desktop
+  rm -f /etc/xdg/autostart/com.cloudflare.WarpTaskbar.desktop
+  systemctl enable --now warp-svc >/dev/null 2>&1 || true
+  sleep 3
+
+  say "Connecting WARP in proxy mode (the server's own traffic is NOT affected)"
+  warp-cli --accept-tos registration new >/dev/null 2>&1 || true
+  warp-cli --accept-tos mode proxy || die "Couldn't switch WARP to proxy mode."
+  warp-cli --accept-tos proxy port "$WARP_PORT" >/dev/null
+  warp-cli --accept-tos connect >/dev/null
+  local ok=no
+  for _ in $(seq 1 20); do
+    if grep -q '^warp=on' <<<"$(curl -fsS -m 8 -x "socks5h://127.0.0.1:${WARP_PORT}" https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null || true)"; then
+      ok=yes; break
+    fi
+    sleep 2
+  done
+  [ "$ok" = yes ] || die "WARP didn't connect. Run:  warp-cli --accept-tos status   and send Claude the result."
+
+  cat > "$PAC_FILE" <<EOF
+// Astra: send only YouTube through Cloudflare WARP; everything else goes direct.
+function FindProxyForURL(url, host) {
+  var yt = ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com",
+            "youtube-nocookie.com", "youtubei.googleapis.com", "yt3.googleusercontent.com"];
+  for (var i = 0; i < yt.length; i++) {
+    if (host == yt[i] || dnsDomainIs(host, "." + yt[i])) {
+      return "SOCKS5 127.0.0.1:${WARP_PORT}; DIRECT";
+    }
+  }
+  return "DIRECT";
+}
+EOF
+  chmod 644 "$PAC_FILE"
+  firefox_proxy_policy on
+  say "YouTube now goes through Cloudflare WARP"
+  echo "Close Firefox completely on the desktop and open it again, then try YouTube."
+  echo "To undo everything:  sudo bash $APP_DIR/astra-desktop-setup.sh youtube off"
+}
+
+youtube_off() {
+  firefox_proxy_policy off
+  rm -f "$PAC_FILE"
+  if command -v warp-cli >/dev/null 2>&1; then
+    warp-cli --accept-tos disconnect >/dev/null 2>&1 || true
+  fi
+  apt-get purge -y cloudflare-warp >/dev/null 2>&1 || true
+  rm -f /etc/apt/sources.list.d/cloudflare-client.list /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+  say "YouTube goes direct again, and WARP is removed"
+  echo "Close Firefox completely on the desktop and open it again."
+}
+
 print_caddy() {
   cat <<EOF
 
@@ -551,10 +640,17 @@ case "$cmd" in
   invite)
     set_invite
     ;;
+  youtube)
+    case "${2:-}" in
+      on)  youtube_on ;;
+      off) youtube_off ;;
+      *)   die "Usage: sudo bash $0 youtube on   (or: youtube off)" ;;
+    esac
+    ;;
   list)
     list_desktops
     ;;
   *)
-    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, rename OLD NEW, remove NAME, invite, list"
+    die "Unknown command '$cmd'. Use: install, add NAME, password NAME, rename OLD NEW, remove NAME, invite, youtube on|off, list"
     ;;
 esac
