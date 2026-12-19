@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =====================================================================
 #  Astra Desktop for an Ubuntu server
-#  Full Ubuntu desktops (XFCE) in a browser tab, behind an Astra sign-in
+#  Real Ubuntu desktops (GNOME) in a browser tab, behind an Astra sign-in
 #  screen. Every person gets their own account, files, desktop and PIN.
 #
 #  Commands (run on the server):
@@ -26,7 +26,6 @@ BASE_DISPLAY=1
 STATE_DIR=/etc/astra-desktop
 APP_DIR=/opt/astra
 REPO_RAW="https://raw.githubusercontent.com/Anay-Gupta-Penguin/Claudeandmemakingourownos/main/server"
-WALLPAPER_URL="https://raw.githubusercontent.com/Anay-Gupta-Penguin/webvm/main/assets/astra_bg.png"
 KASM_FALLBACK_VERSION="1.5.2"
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -102,34 +101,96 @@ next_free_slot() {
   done
 }
 
-# ---------- apps, codecs and the Ubuntu look ----------
-install_apps() {
-  say "Installing video codecs (helps YouTube and other video sites)"
-  apt-get install -y libavcodec-extra ffmpeg gstreamer1.0-libav gstreamer1.0-plugins-good \
-    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly || warn "Some codecs didn't install."
+# ---------- real Ubuntu desktop (GNOME) ----------
+install_ubuntu() {
+  say "Installing Ubuntu's desktop (GNOME). This takes 10-20 minutes the first time."
+  # --no-install-recommends keeps out things a cloud server shouldn't run
+  # (like NetworkManager, which could take over the server's network).
+  apt-get install -y --no-install-recommends \
+    ubuntu-session gnome-shell gnome-session ubuntu-settings \
+    yaru-theme-gtk yaru-theme-icon yaru-theme-gnome-shell gnome-shell-extension-ubuntu-dock \
+    nautilus gnome-terminal gnome-control-center dbus-user-session dbus-x11 \
+    libgl1-mesa-dri snapd xdg-utils fonts-ubuntu \
+    || die "Ubuntu's desktop didn't install. Send Claude the lines above."
 
-  say "Installing the Ubuntu look"
   local pkg
-  for pkg in yaru-theme-gtk yaru-theme-icon fonts-ubuntu; do
-    apt-get install -y "$pkg" >/dev/null 2>&1 || warn "Skipped $pkg (not available)."
+  for pkg in gnome-shell-extension-desktop-icons-ng gnome-shell-extension-appindicator ubuntu-wallpapers \
+             yaru-theme-sound gnome-text-editor eog evince gnome-calculator gnome-system-monitor \
+             file-roller gnome-keyring xdg-desktop-portal-gnome xdg-user-dirs-gtk gnome-characters \
+             gnome-font-viewer gnome-logs baobab gnome-disk-utility yelp ubuntu-docs fonts-noto-color-emoji; do
+    apt-get install -y --no-install-recommends "$pkg" >/dev/null 2>&1 || warn "Skipped $pkg."
   done
 
-  say "Installing apps (Blender and GIMP are big, so this takes a while)"
-  for pkg in vlc gimp inkscape blender audacity flatpak; do
-    echo "  - $pkg"
-    apt-get install -y "$pkg" >/dev/null 2>&1 || warn "Skipped $pkg (not available for ${ARCH})."
-  done
+  say "Installing video codecs (helps YouTube and other video sites)"
+  apt-get install -y libavcodec-extra gstreamer1.0-libav gstreamer1.0-plugins-good \
+    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly >/dev/null 2>&1 || warn "Some codecs didn't install."
 
-  # Flatpak gives regular (non-snap) versions of apps Ubuntu only ships as snaps.
+  say "Removing the extra apps and the old XFCE desktop"
+  local pat
+  for pat in vlc gimp inkscape blender audacity parole xfburn mousepad ristretto \
+             greybird-gtk-theme elementary-xfce-icon-theme \
+             '?name(^xfce4)' '?name(^xfwm4)' '?name(^xfdesktop4)' '?name(^thunar)' '?name(^libreoffice)'; do
+    apt-get purge -y "$pat" >/dev/null 2>&1 || true
+  done
   if command -v flatpak >/dev/null 2>&1; then
-    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
-      || warn "Couldn't add Flathub."
-    local app
-    for app in org.chromium.Chromium md.obsidian.Obsidian org.onlyoffice.desktopeditors com.getpostman.Postman; do
-      echo "  - $app"
-      flatpak install --system -y --noninteractive flathub "$app" >/dev/null 2>&1 \
-        || warn "Skipped $app (no version for ${ARCH}, or Flathub was busy)."
-    done
+    flatpak uninstall --system -y --noninteractive org.chromium.Chromium md.obsidian.Obsidian \
+      org.onlyoffice.desktopeditors com.getpostman.Postman >/dev/null 2>&1 || true
+    flatpak uninstall --system -y --noninteractive --unused >/dev/null 2>&1 || true
+    apt-get purge -y flatpak >/dev/null 2>&1 || true
+  fi
+  apt-get autoremove -y --purge >/dev/null 2>&1 || true
+
+  # A session exactly like Ubuntu's, except only GNOME Shell itself is required,
+  # so a missing helper (there's no screen, sound card or printer) can't crash it.
+  sed -e 's/^Name=.*/Name=Astra Ubuntu/' -e 's/^RequiredComponents=.*/RequiredComponents=org.gnome.Shell;/' \
+    /usr/share/gnome-session/sessions/ubuntu.session > /usr/share/gnome-session/sessions/astra.session
+  mkdir -p /usr/lib/systemd/user/gnome-session@astra.target.d
+  cp /usr/lib/systemd/user/gnome-session@ubuntu.target.d/*.conf /usr/lib/systemd/user/gnome-session@astra.target.d/
+
+  # Defaults for remote desktops: no lock screen (Astra's sign-in does that),
+  # no sleeping, fewer animations (smoother over the internet), Ubuntu's dock apps.
+  cat > /usr/share/glib-2.0/schemas/90_astra.gschema.override <<'EOF'
+[org.gnome.desktop.screensaver]
+lock-enabled=false
+idle-activation-enabled=false
+
+[org.gnome.desktop.lockdown]
+disable-lock-screen=true
+
+[org.gnome.desktop.session]
+idle-delay=uint32 0
+
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-ac-type='nothing'
+
+[org.gnome.desktop.interface]
+enable-animations=false
+
+[org.gnome.shell:ubuntu]
+always-show-log-out=true
+favorite-apps=['firefox.desktop', 'org.gnome.Nautilus.desktop', 'snap-store_snap-store.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.TextEditor.desktop', 'yelp.desktop']
+EOF
+  glib-compile-schemas /usr/share/glib-2.0/schemas/
+
+  # No password popups for colour profiles; the owner can install apps from App Center.
+  mkdir -p /etc/polkit-1/rules.d
+  cat > /etc/polkit-1/rules.d/45-astra.rules <<EOF
+polkit.addRule(function(action, subject) {
+  if (action.id.indexOf("org.freedesktop.color-manager.") == 0) {
+    return polkit.Result.YES;
+  }
+  if ((action.id.indexOf("io.snapcraft.snapd.") == 0 || action.id.indexOf("org.freedesktop.packagekit.") == 0) &&
+      (subject.user == "$(owner)" || subject.isInGroup("sudo"))) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+
+  say "Installing App Center (Ubuntu's app store)"
+  systemctl enable --now snapd.socket snapd.service >/dev/null 2>&1 || true
+  snap wait system seed.loaded >/dev/null 2>&1 || true
+  if ! snap list snap-store >/dev/null 2>&1; then
+    snap install snap-store || warn "App Center didn't install. Try later:  sudo snap install snap-store"
   fi
 }
 
@@ -142,18 +203,10 @@ install_system() {
   say "Updating package lists"
   apt-get update -y
 
-  say "Installing the desktop and apps (this takes 5-15 minutes the first time)"
+  say "Installing the basics"
   apt-get install -y \
-    xfce4 xfce4-goodies xfce4-terminal dbus-x11 xdg-utils x11-xserver-utils \
-    greybird-gtk-theme elementary-xfce-icon-theme \
-    fonts-noto fonts-noto-color-emoji fonts-dejavu \
-    libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 \
-    mousepad ristretto evince file-roller gnome-calculator \
     htop curl wget ca-certificates python3 python3-aiohttp git nano \
     ssl-cert software-properties-common
-
-  # Screen lockers would lock people out of their own browser desktop.
-  apt-get purge -y xfce4-screensaver light-locker >/dev/null 2>&1 || true
 
   local dm
   for dm in lightdm gdm3 sddm; do
@@ -181,7 +234,8 @@ EOF
   apt-get update -y
   apt-get install -y --allow-downgrades firefox || warn "Firefox didn't install. Send Claude the lines above."
 
-  install_apps
+  install_ubuntu
+  systemctl set-default multi-user.target >/dev/null 2>&1 || true
 
   if ! dpkg -s kasmvncserver >/dev/null 2>&1; then
     say "Installing KasmVNC (shows the desktops in a browser)"
@@ -198,10 +252,8 @@ EOF
     rm -f "$tmp"
   fi
 
-  mkdir -p /usr/share/backgrounds "$APP_DIR" "$STATE_DIR"
+  mkdir -p "$APP_DIR" "$STATE_DIR"
   chmod 755 "$STATE_DIR"
-  curl -fsSL --retry 2 -o /usr/share/backgrounds/astra.png "$WALLPAPER_URL" \
-    || warn "Couldn't download the Astra wallpaper."
 
   say "Installing the Astra sign-in screen"
   curl -fsSL --retry 2 -o "$APP_DIR/portal.py.new" "$REPO_RAW/portal.py" || die "Couldn't download the sign-in portal."
@@ -226,6 +278,10 @@ Wants=network-online.target
 Type=forking
 User=%i
 Group=%i
+# A proper login session, so GNOME, snaps and App Center work like on a normal PC.
+PAMName=login
+Environment=XDG_SESSION_TYPE=x11
+Environment=XDG_SESSION_CLASS=user
 EnvironmentFile=${STATE_DIR}/%i.env
 WorkingDirectory=~
 ExecStartPre=-${vncserver} -kill :\${DISPLAY_NUM}
@@ -297,8 +353,7 @@ setup_desktop() {
     unset NEW_PIN
   fi
 
-  sudo -u "$user" -H mkdir -p "$home/.vnc" "$home/.config/autostart" "$home/.local/bin" \
-    "$home/.config/xfce4/xfconf/xfce-perchannel-xml"
+  sudo -u "$user" -H mkdir -p "$home/.vnc" "$home/.config"
 
   cat > "$home/.vnc/kasmvnc.yaml" <<EOF
 # Astra Desktop: only reachable from this computer, through the sign-in portal.
@@ -317,100 +372,46 @@ EOF
 
   cat > "$home/.vnc/xstartup" <<'EOF'
 #!/bin/sh
+# Starts real Ubuntu (GNOME) inside this remote screen.
 unset SESSION_MANAGER
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=ubuntu:GNOME
+export XDG_SESSION_DESKTOP=ubuntu
+export DESKTOP_SESSION=ubuntu
+export GNOME_SHELL_SESSION_MODE=ubuntu
+export XDG_CONFIG_DIRS=/etc/xdg/xdg-ubuntu:/etc/xdg
+export XDG_DATA_DIRS=/usr/share/ubuntu:/usr/local/share:/usr/share:/var/lib/snapd/desktop
+case ":$PATH:" in *:/snap/bin:*) ;; *) export PATH="$PATH:/snap/bin" ;; esac
+
+[ -n "$XDG_RUNTIME_DIR" ] || export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  # clear anything left over from the last time this desktop ran
+  systemctl --user stop gnome-session.target graphical-session.target >/dev/null 2>&1
+  systemctl --user reset-failed >/dev/null 2>&1
+  exec gnome-session --session=astra
+fi
+
+# fallback without a systemd user session
 unset DBUS_SESSION_BUS_ADDRESS
-export XDG_CURRENT_DESKTOP=XFCE
-export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
-mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-export XDG_DATA_DIRS="$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
-exec dbus-launch --exit-with-session startxfce4
+if [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+  export XDG_RUNTIME_DIR="/tmp/runtime-$(id -u)"
+  mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+fi
+exec dbus-run-session -- gnome-session --session=astra
 EOF
   chmod 755 "$home/.vnc/xstartup"
   touch "$home/.vnc/.de-was-selected"
 
   set_desktop_secret "$user"
 
-  local panel="$home/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
-  if [ ! -f "$panel" ] && [ -f /etc/xdg/xfce4/panel/default.xml ]; then
-    cp /etc/xdg/xfce4/panel/default.xml "$panel"
-  fi
-
-  # Firefox as the web browser
-  cat > "$home/.config/xfce4/helpers.rc" <<'EOF'
-WebBrowser=firefox
-EOF
-
-  # Astra look: wallpaper and dark theme, applied once the desktop is up
-  cat > "$home/.local/bin/astra-look" <<'EOF'
-#!/bin/sh
-sleep 4
-for i in $(seq 1 30); do
-  xfconf-query -c xfce4-desktop -l >/dev/null 2>&1 && break
-  sleep 1
-done
-if [ -f /usr/share/backgrounds/astra.png ]; then
-  monitors="$(xrandr --listmonitors 2>/dev/null | awk 'NR>1 {print $NF}')"
-  for m in $monitors VNC-0 monitorVNC-0 screen 0; do
-    for w in 0 1 2 3; do
-      base="/backdrop/screen0/monitor${m#monitor}/workspace${w}"
-      xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s /usr/share/backgrounds/astra.png 2>/dev/null
-      xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5 2>/dev/null
-    done
-  done
-  for p in $(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep 'last-image$'); do
-    xfconf-query -c xfce4-desktop -p "$p" -s /usr/share/backgrounds/astra.png
-  done
-  xfdesktop --reload 2>/dev/null &
-fi
-
-# Ubuntu look, applied once (later changes in Settings are kept)
-if [ ! -f "$HOME/.config/astra-look-v2" ]; then
-  if [ -d /usr/share/themes/Yaru-dark ]; then
-    xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Yaru-dark
-  else
-    xfconf-query -c xsettings -p /Net/ThemeName -n -t string -s Greybird-dark
-  fi
-  if [ -d /usr/share/icons/Yaru ]; then
-    xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s Yaru
-  else
-    xfconf-query -c xsettings -p /Net/IconThemeName -n -t string -s elementary-Xfce-dark
-  fi
-  xfconf-query -c xfwm4 -p /general/theme -n -t string -s Greybird-dark
-  if fc-list | grep -qi "Ubuntu"; then
-    xfconf-query -c xsettings -p /Gtk/FontName -n -t string -s "Ubuntu 10"
-    xfconf-query -c xfwm4 -p /general/title_font -n -t string -s "Ubuntu Bold 10"
-  fi
-  xfconf-query -c xfce4-desktop -p /desktop-icons/file-icons/show-filesystem -n -t bool -s false
-  xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size -n -t uint -s 56
-
-  # App icons on the desktop, like the Kasm demo
-  desk="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
-  mkdir -p "$desk"
-  for app in firefox org.chromium.Chromium org.onlyoffice.desktopeditors libreoffice-writer \
-             md.obsidian.Obsidian vlc gimp org.inkscape.Inkscape inkscape blender audacity \
-             com.getpostman.Postman xfce4-terminal thunar org.gnome.Calculator; do
-    for dir in /var/lib/flatpak/exports/share/applications /usr/share/applications; do
-      if [ -f "$dir/$app.desktop" ] && [ ! -e "$desk/$app.desktop" ]; then
-        cp "$dir/$app.desktop" "$desk/$app.desktop"
-        chmod +x "$desk/$app.desktop"
-        gio set -t string "$desk/$app.desktop" metadata::xfce-exe-checksum \
-          "$(sha256sum "$desk/$app.desktop" | cut -d' ' -f1)" 2>/dev/null
-        break
-      fi
-    done
-  done
-  touch "$HOME/.config/astra-look-v2"
-fi
-EOF
-  chmod 755 "$home/.local/bin/astra-look"
-  cat > "$home/.config/autostart/astra-look.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Astra look
-Exec=${home}/.local/bin/astra-look
-NoDisplay=true
-EOF
-  chown -R "$user:$user" "$home/.vnc" "$home/.config" "$home/.local"
+  # leftovers from the XFCE version
+  rm -f "$home/.config/autostart/astra-look.desktop" "$home/.local/bin/astra-look" "$home/.config/xfce4/helpers.rc"
+  sudo -u "$user" -H xdg-user-dirs-update >/dev/null 2>&1 || true
+  # Astra's sign-in screen is the lock screen, so skip GNOME's "Screen Lock disabled" notice
+  sudo -u "$user" -H mkdir -p "$home/.local/share/gnome-shell"
+  sudo -u "$user" -H touch "$home/.local/share/gnome-shell/lock-warning-shown"
+  chown -R "$user:$user" "$home/.vnc" "$home/.config"
 
   systemctl enable "astra-desktop@${user}" >/dev/null
   systemctl restart "astra-desktop@${user}"
