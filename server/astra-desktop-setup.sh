@@ -275,7 +275,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=forking
+Type=simple
 User=%i
 Group=%i
 # A proper login session, so GNOME, snaps and App Center work like on a normal PC.
@@ -285,10 +285,12 @@ Environment=XDG_SESSION_CLASS=user
 EnvironmentFile=${STATE_DIR}/%i.env
 WorkingDirectory=~
 ExecStartPre=-${vncserver} -kill :\${DISPLAY_NUM}
-ExecStart=${vncserver} :\${DISPLAY_NUM}
-ExecStop=${vncserver} -kill :\${DISPLAY_NUM}
-Restart=on-failure
-RestartSec=5
+# -fg keeps this running for as long as the desktop is open (the login stays open too)
+ExecStart=${vncserver} :\${DISPLAY_NUM} -fg
+ExecStop=-${vncserver} -kill :\${DISPLAY_NUM}
+# comes back by itself if it crashes or someone picks "Log Out"
+Restart=always
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
@@ -412,6 +414,9 @@ EOF
   sudo -u "$user" -H mkdir -p "$home/.local/share/gnome-shell"
   sudo -u "$user" -H touch "$home/.local/share/gnome-shell/lock-warning-shown"
   chown -R "$user:$user" "$home/.vnc" "$home/.config"
+
+  # keep this person's background services running between sessions
+  loginctl enable-linger "$user" >/dev/null 2>&1 || true
 
   systemctl enable "astra-desktop@${user}" >/dev/null
   systemctl restart "astra-desktop@${user}"
