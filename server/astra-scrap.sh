@@ -113,12 +113,13 @@ What's here
 
 To bring Astra back
   1. curl -fsSL https://raw.githubusercontent.com/Anay-Gupta-Penguin/Claudeandmemakingourownos/main/server/astra-desktop-setup.sh -o astra-setup.sh
-     sudo bash astra-setup.sh
+     sudo bash astra-setup.sh            (choose your PIN and invite code again)
   2. Put the desktop block back in your Caddyfile (see the saved copy) and reload Caddy.
-  3. Sign-in accounts and PINs:  sudo tar -xzf astra-system.tar.gz -C / ./etc/astra-desktop
-     then:  sudo systemctl restart astra-portal
-  4. Each person:  sudo bash astra-setup.sh add NAME
-     then their files:  sudo tar -xzf homes/NAME.tar.gz -C /home
+  3. Each person:  sudo bash astra-setup.sh add NAME   (choose their PIN)
+     then their files:  sudo tar -xzf homes/NAME.tar.gz -C /home && sudo chown -R NAME:NAME /home/NAME
+     then:  sudo systemctl restart astra-desktop@NAME
+  Don't copy astra-system.tar.gz back over a new install: it's only a record of
+  the old settings, and its desktop passwords won't match the new desktops.
 EOF
 
 say "Packing it up"
