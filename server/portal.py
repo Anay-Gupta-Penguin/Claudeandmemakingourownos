@@ -374,6 +374,7 @@ def serve():
                     out_headers["Content-Encoding"] = up.headers["Content-Encoding"]
                 elif up.headers.get("Content-Type", "").startswith("text/html") and request.path in ("/", "/index.html", "/vnc.html"):
                     data = data.replace(b"</body>", SIGNOUT_SNIPPET.encode() + b"</body>", 1)
+                    data = re.sub(rb"<head[^>]*>", lambda m: m.group(0) + STORAGE_SHIM.encode(), data, count=1)
                 return web.Response(body=data, status=up.status, headers=out_headers)
         except ClientConnectionError:
             raise web.HTTPServiceUnavailable(text="Your desktop is starting up. Reload in a few seconds.")
@@ -400,6 +401,33 @@ def serve():
 
 
 # ---------------------------------------------------------------- page snippets
+# Some browsers (in-app viewers, Safari with all website data blocked) have no
+# localStorage at all, and KasmVNC can't start without it. Give it a stand-in
+# that lives in memory, so the desktop still opens (settings just aren't remembered).
+STORAGE_SHIM = """<script>
+(function () {
+  function works(name) {
+    try { var s = window[name]; if (!s) return false; s.setItem("__t", "1"); s.removeItem("__t"); return true; }
+    catch (e) { return false; }
+  }
+  function memory() {
+    var d = {};
+    return {
+      getItem: function (k) { return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; },
+      setItem: function (k, v) { d[k] = String(v); },
+      removeItem: function (k) { delete d[k]; },
+      clear: function () { d = {}; },
+      key: function (i) { return Object.keys(d)[i] || null; },
+      get length() { return Object.keys(d).length; }
+    };
+  }
+  ["localStorage", "sessionStorage"].forEach(function (name) {
+    if (works(name)) return;
+    try { Object.defineProperty(window, name, { value: memory(), configurable: true }); } catch (e) {}
+  });
+})();
+</script>"""
+
 SIGNOUT_SNIPPET = """
 <div id="astra-bar" style="position:fixed;right:12px;bottom:12px;z-index:99999;display:flex;gap:6px;
   font:600 12px system-ui,sans-serif;opacity:.35;transition:opacity .2s" onmouseenter="this.style.opacity=1" onmouseleave="this.style.opacity=.35">
