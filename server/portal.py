@@ -423,8 +423,18 @@ STORAGE_SHIM = """<script>
   }
   ["localStorage", "sessionStorage"].forEach(function (name) {
     if (works(name)) return;
+    window.__astraNoStorage = true;
     try { Object.defineProperty(window, name, { value: memory(), configurable: true }); } catch (e) {}
   });
+  // In-app viewers (like MIT App Inventor's WebViewer) can't go fullscreen and crash
+  // KasmVNC when asked to. Without these, KasmVNC simply hides its Fullscreen button.
+  var wv = /; wv\\)/.test(navigator.userAgent) || window.__astraNoStorage || /[?&]helper=1/.test(location.search);
+  window.__astraWebView = wv;
+  if (wv) {
+    ["requestFullscreen", "webkitRequestFullscreen", "mozRequestFullScreen", "msRequestFullscreen"].forEach(function (k) {
+      try { Object.defineProperty(Element.prototype, k, { value: undefined, configurable: true, writable: true }); } catch (e) {}
+    });
+  }
 })();
 </script>"""
 
