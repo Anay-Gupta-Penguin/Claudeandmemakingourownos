@@ -373,7 +373,7 @@ def serve():
                 if "content-encoding" in {k.lower() for k in up.headers}:
                     out_headers["Content-Encoding"] = up.headers["Content-Encoding"]
                 elif up.headers.get("Content-Type", "").startswith("text/html") and request.path in ("/", "/index.html", "/vnc.html"):
-                    data = data.replace(b"</body>", SIGNOUT_SNIPPET.encode() + b"</body>", 1)
+                    data = data.replace(b"</body>", (SIGNOUT_SNIPPET + TOUCH_SNIPPET).encode() + b"</body>", 1)
                     data = re.sub(rb"<head[^>]*>", lambda m: m.group(0) + STORAGE_SHIM.encode(), data, count=1)
                 return web.Response(body=data, status=up.status, headers=out_headers)
         except ClientConnectionError:
@@ -437,6 +437,79 @@ STORAGE_SHIM = """<script>
   }
 })();
 </script>"""
+
+# In in-app viewers (MIT App Inventor's WebViewer), touchscreens and touchpads
+# arrive as a single dragging finger, which KasmVNC treats as "hold the mouse
+# button down". This makes them behave like a phone instead:
+#   swipe = scroll, tap = click, hold = right-click, hold then move = drag.
+# Two or more fingers are left to KasmVNC (pinch to zoom, etc.).
+TOUCH_SNIPPET = """
+<script>
+(function () {
+  if (!window.__astraWebView) return;
+  var MOVE = 8, HOLD = 450, s = null, timer = null;
+  // The desktop picture is the biggest canvas. KasmVNC also slips an invisible
+  // typing box under the finger, so check the touch is inside the desktop's area
+  // and not on a menu, rather than asking what's directly under it.
+  function canvasAt(t, target) {
+    if (target && target.closest && target.closest("#noVNC_control_bar_anchor, #noVNC_control_bar, .noVNC_panel, #astra-bar, button, a, select")) return null;
+    var list = document.querySelectorAll("canvas"), best = null, area = 0;
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i].getBoundingClientRect();
+      if (r.width * r.height > area) { area = r.width * r.height; best = list[i]; }
+    }
+    if (!best) return null;
+    var b = best.getBoundingClientRect();
+    return t.clientX >= b.left && t.clientX <= b.right && t.clientY >= b.top && t.clientY <= b.bottom ? best : null;
+  }
+  function mouse(c, type, x, y, button) {
+    var down = type === "mousedown" || (type === "mousemove" && s && s.pressed);
+    c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, screenX: x, screenY: y, button: button || 0,
+      buttons: down ? (button === 2 ? 2 : 1) : 0, bubbles: true, cancelable: true, view: window }));
+  }
+  function wheel(c, x, y, dx, dy) {
+    c.dispatchEvent(new WheelEvent("wheel", { clientX: x, clientY: y, screenX: x, screenY: y,
+      deltaX: dx, deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+  }
+  function stop(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+
+  window.addEventListener("touchstart", function (e) {
+    if (e.touches.length !== 1) { if (s) { clearTimeout(timer); if (s.pressed) mouse(s.c, "mouseup", s.x, s.y, 0); s = null; } return; }
+    var t = e.touches[0], c = canvasAt(t, e.target); if (!c) return;
+    stop(e);
+    if (c.focus) c.focus({ preventScroll: true });
+    s = { c: c, x0: t.clientX, y0: t.clientY, x: t.clientX, y: t.clientY, mode: "tap", pressed: false };
+    mouse(c, "mousemove", t.clientX, t.clientY, 0);
+    clearTimeout(timer);
+    timer = setTimeout(function () { if (s && s.mode === "tap") s.mode = "held"; }, HOLD);
+  }, { capture: true, passive: false });
+
+  window.addEventListener("touchmove", function (e) {
+    if (!s || e.touches.length !== 1) return;
+    stop(e);
+    var t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    var far = Math.abs(t.clientX - s.x0) > MOVE || Math.abs(t.clientY - s.y0) > MOVE;
+    if (s.mode === "tap" && far) { clearTimeout(timer); s.mode = "scroll"; }
+    if (s.mode === "held" && far) { s.mode = "drag"; s.pressed = true; mouse(s.c, "mousedown", s.x, s.y, 0); }
+    if (s.mode === "scroll") wheel(s.c, s.x0, s.y0, -dx * 2, -dy * 2);
+    else if (s.mode === "drag") mouse(s.c, "mousemove", t.clientX, t.clientY, 0);
+    s.x = t.clientX; s.y = t.clientY;
+  }, { capture: true, passive: false });
+
+  function end(e) {
+    if (!s) return;
+    stop(e); clearTimeout(timer);
+    var c = s.c, x = s.x, y = s.y;
+    if (s.mode === "tap") { mouse(c, "mousedown", x, y, 0); s.pressed = false; mouse(c, "mouseup", x, y, 0); }
+    else if (s.mode === "held") { mouse(c, "mousedown", x, y, 2); mouse(c, "mouseup", x, y, 2); }
+    else if (s.mode === "drag") { s.pressed = false; mouse(c, "mouseup", x, y, 0); }
+    s = null;
+  }
+  window.addEventListener("touchend", end, { capture: true, passive: false });
+  window.addEventListener("touchcancel", end, { capture: true, passive: false });
+})();
+</script>
+"""
 
 SIGNOUT_SNIPPET = """
 <div id="astra-bar" style="position:fixed;right:12px;bottom:12px;z-index:99999;display:flex;gap:6px;
